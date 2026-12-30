@@ -103,29 +103,75 @@ class KeeneticRouterFirmwareCoordinator(DataUpdateCoordinator):
         while repeat < COUNT_REPEATED_REQUEST_FIREWARE:
             repeat += 1
             data_components_list = await self.router.components_list()
+            if not isinstance(data_components_list, dict):
+                raise UpdateFailed(
+                    f"{self.router.mac} components/list returned "
+                    f"{type(data_components_list).__name__}"
+                )
             if not data_components_list.get('continued', False):
                 break
             _LOGGER.debug(f"{self.router.mac} data_components_list not data {data_components_list}")
             await asyncio.sleep(TIMER_REPEATED_REQUEST_FIREWARE)
-        firmware = {}
-        firmware['new'] = data_components_list.get('firmware')
-        firmware['current'] = data_components_list.get('local')
-        firmware['sandbox'] = data_components_list.get('sandbox')
+        firmware = {
+            'new': data_components_list.get('firmware'),
+            'current': data_components_list.get('local'),
+            'sandbox': data_components_list.get('sandbox'),
+        }
+        if not isinstance(firmware['current'], dict):
+            # components/list is admin-only. Read-only/manager router accounts
+            # can be denied it, so keep the installed version from show/version
+            # and expose the unavailable update information as unknown.
+            version = await self.router.show_version()
+            if not isinstance(version, dict) or not version.get('title'):
+                raise UpdateFailed(
+                    f"{self.router.mac} components/list has no firmware data "
+                    "and show/version returned no installed version"
+                )
+            firmware['current'] = {
+                'version': version.get('release'),
+                'title': version.get('title'),
+            }
+            firmware['sandbox'] = firmware.get('sandbox') or version.get('sandbox')
+        if not isinstance(firmware['new'], dict):
+            _LOGGER.debug(
+                f"{self.router.mac} firmware update information is unavailable; "
+                "leaving latest version unknown"
+            )
+            firmware['new'] = None
+            firmware['release_notes'] = None
+            firmware['channel'] = None
+            self._version_firmware = firmware
+            return firmware
+        previous_new = (self._version_firmware.get('new') or {}).get('version')
+        previous_current = (self._version_firmware.get('current') or {}).get('version')
+        new_version = firmware['new'].get('version')
+        current_version = firmware['current'].get('version')
         if (
-            self._version_firmware == {} 
-            or self._version_firmware.get("new").get("version") != firmware.get("new").get("version") 
-            or self._version_firmware.get("current").get("version") != firmware.get("current").get("version")
+            not self._version_firmware
+            or previous_new != new_version
+            or previous_current != current_version
         ):
             repeat=0
             while repeat < COUNT_REPEATED_REQUEST_FIREWARE:
                 repeat += 1
-                data_release_notes = await self.router.release_notes(firmware['new']['version'], FW_SANDBOX[firmware['sandbox']])
+                channel = FW_SANDBOX.get(firmware.get('sandbox'), 'main')
+                data_release_notes = await self.router.release_notes(new_version, channel)
+                if not isinstance(data_release_notes, dict):
+                    raise UpdateFailed(
+                        f"{self.router.mac} release-notes returned "
+                        f"{type(data_release_notes).__name__}"
+                    )
                 if not data_release_notes.get('continued', False):
                     break
                 _LOGGER.debug(f"{self.router.mac} data_release_notes not data {data_release_notes}")
                 await asyncio.sleep(TIMER_REPEATED_REQUEST_FIREWARE)
-            firmware['release_notes'] = data_release_notes['webhelp']['ru'][0]['href']
-            firmware['channel'] = data_release_notes['webhelp']['ru'][0]['title']
+            webhelp = data_release_notes.get('webhelp')
+            localized_notes = []
+            if isinstance(webhelp, dict):
+                localized_notes = webhelp.get('ru') or webhelp.get('en') or []
+            release_note = localized_notes[0] if localized_notes and isinstance(localized_notes[0], dict) else {}
+            firmware['release_notes'] = release_note.get('href')
+            firmware['channel'] = release_note.get('title')
             self._version_firmware = firmware
         return self._version_firmware
 
