@@ -72,12 +72,12 @@ class KeeneticUpdateEntity(CoordinatorEntity[KeeneticRouterFirmwareCoordinator],
     @property
     def installed_version(self) -> str | None:
         """Version currently in use."""
-        return self.coordinator.data.get("current").get("title")
+        return ((self.coordinator.data or {}).get("current") or {}).get("title")
 
     @property
     def latest_version(self) -> str | None:
         """Latest version available for install."""
-        return self.coordinator.data.get("new").get("title")
+        return (self.coordinator.data.get("new") or {}).get("title")
 
     @property
     def in_progress(self) -> bool:

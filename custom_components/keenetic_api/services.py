@@ -40,7 +40,15 @@ async def async_setup_services(hass: HomeAssistant) -> None:
             device_registry = dr.async_get(hass)
             if (device_entry := device_registry.async_get(device_id)) is None:
                 raise ServiceValidationError(f"Некорректный device ID: {device_id}.", DOMAIN)
-            for entry_id in device_entry.config_entries:
+            if (
+                hasattr(device_entry, "config_entry_id")
+                and (entry := hass.config_entries.async_get_entry(device_entry.config_entry_id)) is not None
+                and entry.domain == DOMAIN
+            ):
+                entry_ids = [device_entry.config_entry_id]
+            else:
+                entry_ids = device_entry.config_entries
+            for entry_id in entry_ids:
                 if (entry := hass.config_entries.async_get_entry(entry_id)) is None:
                     continue
                 if entry.domain == DOMAIN:
